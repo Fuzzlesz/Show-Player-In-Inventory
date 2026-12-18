@@ -15,6 +15,10 @@ namespace
     const REL::RelocationID INSTALL     { 32156, 32900 };
     const REL::RelocationID BIND_TO_3D  { 32150, 32894 };
 
+    // part of the view switch: makes the other of the player's two graphs (body, first person) the active one, whichever that is
+    using FlipActive_t = void(RE::PlayerCharacter*);
+    const REL::RelocationID FLIP_ACTIVE { 39650, 40737 };
+
     constexpr std::size_t PLAYER_UPDATE = 0xAD;
 
     ManagerPtr              world;
@@ -311,6 +315,20 @@ namespace
         worldSinks.clear();
     }
 
+    // the view switches while one graph's in for the other, so each takes up the active one where the other left it. otherwise the flips
+    // land on the wrong one, and every second menu opened from first person has the player's events on the first person graph
+    void MatchActive(RE::PlayerCharacter* player, std::uint32_t wanted)
+    {
+        auto* middleHigh = MiddleHigh(player);
+        auto* manager    = middleHigh ? middleHigh->animationGraphManager.get() : nullptr;
+        if (!manager || manager->graphs.size() != 2 || manager->GetRuntimeData().activeGraph == wanted) {
+            return;
+        }
+        static REL::Relocation<FlipActive_t> flip{ FLIP_ACTIVE };
+        flip(player);
+        logger::info("[MenuPose] active graph set to {}, as the other had it.", manager->GetRuntimeData().activeGraph);
+    }
+
     // the stand-in followed the equips, so its hand state goes into a fresh world graph, and a weapon that's out is drawn on it
     bool Rebuild(RE::PlayerCharacter* player, RE::MiddleHighProcessData* middleHigh)
     {
@@ -328,6 +346,7 @@ namespace
             PutBackByHand(middleHigh, standIn);
             return false;
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         for (int i = 0; i < 4; ++i) {
             if (had[i]) {
                 player->SetGraphVariableInt(HAND_VARIABLES[i], hand[i]);
@@ -414,11 +433,12 @@ namespace MenuPose
         }
         active      = true;
         speedAtOpen = middleHigh->currentMovementSpeed;
+        MatchActive(player, world->GetRuntimeData().activeGraph);
         Quiet(player);
         MatchSneak(player, standInSneaking);
         MatchWeapon(player);
         Hold();
-        logger::info("[MenuPose] in, {}, {} stand-in.", menuName, kept ? "kept" : "new");
+        logger::info("[MenuPose] in, {}, {} stand-in, graph {} active.", menuName, kept ? "kept" : "new", world->GetRuntimeData().activeGraph);
     }
 
     void End()
@@ -469,6 +489,7 @@ namespace MenuPose
             const bool bound = bind(holder);
             logger::warn("[MenuPose] the player's 3D was rebuilt in the menu, world graph bound again ({}).", bound);
         }
+        MatchActive(player, standIn->GetRuntimeData().activeGraph);
         Rejoin(player);
         world.reset();
         if (drawnAtOpen || finishedSheathe) {
